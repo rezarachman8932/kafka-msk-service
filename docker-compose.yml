@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  # Kafka MSK Service
+  kafka-msk-service:
+    build: .
+    container_name: kafka-msk-service
+    ports:
+      - "8080:8080"
+    environment:
+      - NODE_ENV=development
+      - KAFKA_BROKERS=${KAFKA_BROKERS}
+      - AWS_REGION=${AWS_REGION}
+      - EXTERNAL_API_BASE_URL=${EXTERNAL_API_BASE_URL}
+      - REDIS_HOST=redis
+      - LOG_LEVEL=debug
+    depends_on:
+      - redis
+    volumes:
+      - ./logs:/app/logs
+    restart: unless-stopped
+    networks:
+      - kafka-network
+
+  # Redis (optional, for Bull queue)
+  redis:
+    image: redis:7-alpine
+    container_name: kafka-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    networks:
+      - kafka-network
+
+networks:
+  kafka-network:
+    driver: bridge
+
+volumes:
+  redis-data:
