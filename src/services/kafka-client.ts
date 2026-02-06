@@ -1,59 +1,56 @@
-import { Kafka, logLevel } from 'kafkajs';
+import { Kafka, logLevel, KafkaConfig } from 'kafkajs';
 import { generateAuthToken } from 'aws-msk-iam-sasl-signer-js';
 import config from '../config/config';
 import logger from '../utils/logger';
 
 /**
- * Create and configure Kafka client with AWS MSK IAM authentication
+ * Create and configure Kafka client
+ * Supports:
+ *  - AWS MSK with IAM authentication
+ *  - Local Kafka (PLAINTEXT)
  */
 export const getKafkaClient = (): Kafka => {
-  const kafkaConfig: any = {
+  if (!config.kafka.brokers?.length) {
+    throw new Error('Kafka brokers are not configured');
+  }
+
+  const kafkaConfig: KafkaConfig = {
     clientId: config.kafka.clientId,
-    // brokers: config.kafka.brokers,
-
-    // public
-    // brokers: [
-    //   'boot-public-dya.kcclustermskjakar.7e89c0.c2.kafka.ap-southeast-3.amazonaws.com:9198', 
-    //   'boot-public-p1h.kcclustermskjakar.7e89c0.c2.kafka.ap-southeast-3.amazonaws.com:9198', 
-    //   'boot-public-qs2.kcclustermskjakar.7e89c0.c2.kafka.ap-southeast-3.amazonaws.com:9198'
-    // ],
-
-    // private
-    brokers: [
-      'boot-3v9.kcclustermskjakar.7e89c0.c2.kafka.ap-southeast-3.amazonaws.com:9098', 
-      'boot-tv4.kcclustermskjakar.7e89c0.c2.kafka.ap-southeast-3.amazonaws.com:9098', 
-      'boot-i7o.kcclustermskjakar.7e89c0.c2.kafka.ap-southeast-3.amazonaws.com:9098'
-    ],
+    brokers: config.kafka.brokers,
     connectionTimeout: config.kafka.connectionTimeout,
     requestTimeout: config.kafka.requestTimeout,
     retry: config.kafka.retry,
     logLevel: logLevel.ERROR,
-    logCreator: () => {
-      return ({ level, log }: any) => {
-        const { message, ...extra } = log;
-        
-        switch (level) {
-          case logLevel.ERROR:
-            logger.error(`[KafkaJS] ${message}`, extra);
-            break;
-          case logLevel.WARN:
-            logger.warn(`[KafkaJS] ${message}`, extra);
-            break;
-          case logLevel.INFO:
-            logger.info(`[KafkaJS] ${message}`, extra);
-            break;
-          case logLevel.DEBUG:
-            logger.debug(`[KafkaJS] ${message}`, extra);
-            break;
-          default:
-            logger.info(`[KafkaJS] ${message}`, extra);
-        }
-      };
+    logCreator: () => ({ level, log }) => {
+      const { message, ...extra } = log;
+
+      switch (level) {
+        case logLevel.ERROR:
+          logger.error(`[KafkaJS] ${message}`, extra);
+          break;
+        case logLevel.WARN:
+          logger.warn(`[KafkaJS] ${message}`, extra);
+          break;
+        case logLevel.INFO:
+          logger.info(`[KafkaJS] ${message}`, extra);
+          break;
+        case logLevel.DEBUG:
+          logger.debug(`[KafkaJS] ${message}`, extra);
+          break;
+        default:
+          logger.info(`[KafkaJS] ${message}`, extra);
+      }
     },
   };
 
-  // Configure AWS MSK IAM authentication
-  if (config.kafka.saslMechanism === 'aws') {
+  /**
+   * AWS MSK – IAM authentication
+   */
+  if (config.kafka.env === 'aws' && config.kafka.authMode === 'iam') {
+    if (!config.aws.region) {
+      throw new Error('AWS region is required for MSK IAM authentication');
+    }
+
     kafkaConfig.ssl = true;
     kafkaConfig.sasl = {
       mechanism: 'oauthbearer',
@@ -68,12 +65,25 @@ export const getKafkaClient = (): Kafka => {
         };
       },
     };
-    
-    logger.info('Kafka client configured with AWS MSK IAM authentication');
-  } else if (config.kafka.ssl) {
-    // SSL without authentication
-    kafkaConfig.ssl = true;
-    logger.info('Kafka client configured with SSL');
+
+    logger.info('Kafka client initialized with AWS MSK IAM authentication');
+  }
+
+  /**
+   * Local / non-auth Kafka
+   */
+  else if (config.kafka.env === 'local') {
+    kafkaConfig.ssl = false;
+    logger.warn('Kafka client initialized in LOCAL mode (no auth, no SSL)');
+  }
+
+  /**
+   * Unsupported configuration
+   */
+  else {
+    throw new Error(
+      `Unsupported Kafka configuration: env=${config.kafka.env}, authMode=${config.kafka.authMode}`
+    );
   }
 
   return new Kafka(kafkaConfig);

@@ -9,10 +9,11 @@ interface Config {
     host: string;
   };
   kafka: {
+    env: string;
     brokers: string[];
     clientId: string;
     groupId: string;
-    saslMechanism: string;
+    authMode: string;
     ssl: boolean;
     connectionTimeout: number;
     requestTimeout: number;
@@ -71,10 +72,11 @@ const config: Config = {
     host: process.env.HOST || '0.0.0.0',
   },
   kafka: {
+    env: process.env.KAFKA_ENV || 'local', // 'aws' || 'local'
     brokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(','),
     clientId: process.env.KAFKA_CLIENT_ID || 'kafka-msk-service',
     groupId: process.env.KAFKA_GROUP_ID || 'kafka-msk-consumer-group',
-    saslMechanism: process.env.KAFKA_SASL_MECHANISM || 'plain',
+    authMode: process.env.KAFKA_AUTH_MODE || 'local', // 'iam' || 'local'
     ssl: process.env.KAFKA_SSL === 'true',
     connectionTimeout: 30000,
     requestTimeout: 30000,
