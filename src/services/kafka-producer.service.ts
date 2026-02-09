@@ -11,8 +11,8 @@ import { getKafkaClient } from './kafka-client';
 class KafkaProducerService {
   private producer: Producer | null = null;
   private kafka: Kafka;
-  private isConnected: boolean = false;
-  private reconnecting: boolean = false;
+  private isConnected = false;
+  private reconnecting = false;
 
   constructor() {
     this.kafka = getKafkaClient();
@@ -30,9 +30,34 @@ class KafkaProducerService {
     });
   }
 
-  /**
-   * Connect to Kafka cluster
-   */
+  /* -------------------------------------------------------------------------- */
+  /*                               Helper methods                               */
+  /* -------------------------------------------------------------------------- */
+
+  private toBuffer(value: unknown): Buffer {
+    return Buffer.from(
+      typeof value === 'string' ? value : JSON.stringify(value)
+    );
+  }
+
+  private normalizeKey(value?: unknown): string | null {
+    if (value === undefined || value === null) return null;
+    return String(value);
+  }
+
+  private normalizeHeaders(
+    headers?: Record<string, unknown>
+  ): Record<string, Buffer> {
+    if (!headers) return {};
+    return Object.fromEntries(
+      Object.entries(headers).map(([k, v]) => [k, this.toBuffer(v)])
+    );
+  }
+
+  /* -------------------------------------------------------------------------- */
+  /*                                Connection                                  */
+  /* -------------------------------------------------------------------------- */
+
   async connect(): Promise<void> {
     if (this.isConnected) {
       logger.debug('Producer already connected');
@@ -44,8 +69,6 @@ class KafkaProducerService {
       await this.producer!.connect();
       this.isConnected = true;
       logger.info('Kafka producer connected successfully');
-
-      // Setup event handlers
       this.setupEventHandlers();
     } catch (error) {
       logger.error('Failed to connect Kafka producer:', error);
@@ -53,276 +76,215 @@ class KafkaProducerService {
     }
   }
 
-  /**
-   * Setup event handlers for producer
-   */
   private setupEventHandlers(): void {
     this.producer!.on('producer.connect', () => {
-      logger.info('Producer connected event');
       this.isConnected = true;
       this.reconnecting = false;
+      logger.info('Producer connected event');
     });
 
     this.producer!.on('producer.disconnect', () => {
-      logger.warn('Producer disconnected event');
       this.isConnected = false;
-      this.handleDisconnect();
+      logger.warn('Producer disconnected event');
+      this.handleDisconnect().catch(() => undefined);
     });
 
-    this.producer!.on('producer.network.request_timeout', (payload) => {
+    this.producer!.on('producer.network.request_timeout', payload => {
       logger.warn('Producer request timeout:', payload);
     });
   }
 
-  /**
-   * Handle producer disconnect and attempt reconnection
-   */
   private async handleDisconnect(): Promise<void> {
-    if (this.reconnecting) {
-      return;
-    }
+    if (this.reconnecting) return;
 
     this.reconnecting = true;
-    logger.info('Attempting to reconnect producer...');
-
     let retries = 0;
-    const maxRetries = 5;
-    const retryDelay = 5000;
 
-    while (retries < maxRetries && !this.isConnected) {
+    while (retries < 5 && !this.isConnected) {
       try {
-        await new Promise(resolve => setTimeout(resolve, retryDelay));
+        await new Promise(r => setTimeout(r, 5000));
         await this.connect();
         logger.info('Producer reconnected successfully');
-        break;
-      } catch (error) {
+        return;
+      } catch (err) {
         retries++;
-        logger.error(`Producer reconnection attempt ${retries} failed:`, error);
-        
-        if (retries >= maxRetries) {
-          logger.error('Max reconnection attempts reached. Producer will remain disconnected.');
-          this.reconnecting = false;
-          throw new Error('Failed to reconnect producer after maximum retries');
-        }
+        logger.error(`Reconnect attempt ${retries} failed`, err);
       }
     }
+
+    this.reconnecting = false;
+    throw new Error('Failed to reconnect Kafka producer');
   }
 
-  /**
-   * Produce a single message to a topic
-   */
+  /* -------------------------------------------------------------------------- */
+  /*                            Single message send                              */
+  /* -------------------------------------------------------------------------- */
+
   async produceMessage(
     topic: string,
-    message: any,
-    key?: string,
-    headers?: Record<string, string>
+    message: unknown,
+    key?: unknown,
+    headers?: Record<string, unknown>
   ): Promise<RecordMetadata[]> {
-    if (!this.isConnected) {
-      await this.connect();
-    }
+    if (!this.isConnected) await this.connect();
 
-    try {
-      const correlationId = uuidv4();
-      
-      const kafkaHeaders: Record<string, Buffer> = {
-        'correlation-id': Buffer.from(correlationId),
-        'timestamp': Buffer.from(new Date().toISOString()),
-        ...(headers && Object.fromEntries(
-          Object.entries(headers).map(([k, v]) => [k, Buffer.from(v)])
-        )),
-      };
+    const correlationId = uuidv4();
 
-      const producerRecord: ProducerRecord = {
-        topic,
-        messages: [
-          {
-            key: key || null,
-            value: JSON.stringify(message),
-            headers: kafkaHeaders,
+    const producerRecord: ProducerRecord = {
+      topic,
+      messages: [
+        {
+          key: this.normalizeKey(key),
+          value: JSON.stringify(message),
+          headers: {
+            'correlation-id': this.toBuffer(correlationId),
+            'timestamp': this.toBuffer(new Date().toISOString()),
+            ...this.normalizeHeaders(headers),
           },
-        ],
-      };
+        },
+      ],
+    };
 
-      logger.debug(`Producing message to topic: ${topic}, correlation-id: ${correlationId}`);
+    const metadata = await this.producer!.send(producerRecord);
 
-      const metadata = await this.producer!.send(producerRecord);
+    logger.info(
+      `Message sent - topic=${topic}, partition=${metadata[0].partition}, offset=${metadata[0].offset}, correlation-id=${correlationId}`
+    );
 
-      logger.info(
-        `Message sent successfully - topic: ${topic}, ` +
-        `partition: ${metadata[0].partition}, ` +
-        `offset: ${metadata[0].offset}, ` +
-        `correlation-id: ${correlationId}`
-      );
-
-      return metadata;
-    } catch (error) {
-      logger.error(`Failed to produce message to topic ${topic}:`, error);
-      throw error;
-    }
+    return metadata;
   }
 
-  /**
-   * Produce multiple messages to a topic in batch
-   */
+  /* -------------------------------------------------------------------------- */
+  /*                               Batch messages                                */
+  /* -------------------------------------------------------------------------- */
+
   async produceMessagesBatch(
     topic: string,
-    messages: any[],
-    keyExtractor?: (message: any) => string,
-    headers?: Record<string, string>
+    messages: unknown[],
+    keyExtractor?: (message: any) => unknown,
+    headers?: Record<string, unknown>
   ): Promise<RecordMetadata[]> {
-    if (!this.isConnected) {
-      await this.connect();
-    }
+    if (!this.isConnected) await this.connect();
+    if (!messages.length) throw new Error('Messages array cannot be empty');
 
-    if (!messages || messages.length === 0) {
-      throw new Error('Messages array cannot be empty');
-    }
+    const batchId = uuidv4();
 
-    try {
-      const batchId = uuidv4();
-      logger.info(`Producing batch of ${messages.length} messages to topic: ${topic}, batch-id: ${batchId}`);
+    const kafkaMessages = messages.map((message, index) => ({
+      key: this.normalizeKey(
+        keyExtractor ? keyExtractor(message) : `${batchId}-${index}`
+      ),
+      value: JSON.stringify(message),
+      headers: {
+        'correlation-id': this.toBuffer(batchId),
+        'message-index': this.toBuffer(index),
+        'timestamp': this.toBuffer(new Date().toISOString()),
+        ...this.normalizeHeaders(headers),
+      },
+    }));
 
-      const kafkaMessages = messages.map((message, index) => {
-        const messageKey = keyExtractor ? keyExtractor(message) : `${batchId}-${index}`;
-        
-        const messageHeaders: Record<string, Buffer> = {
-          'correlation-id': Buffer.from(batchId),
-          'message-index': Buffer.from(String(index)),
-          'timestamp': Buffer.from(new Date().toISOString()),
-          ...(headers && Object.fromEntries(
-            Object.entries(headers).map(([k, v]) => [k, Buffer.from(v)])
-          )),
-        };
+    const metadata = await this.producer!.send({
+      topic,
+      messages: kafkaMessages,
+    });
 
-        return {
-          key: messageKey,
-          value: JSON.stringify(message),
-          headers: messageHeaders,
-        };
-      });
+    logger.info(
+      `Batch sent - topic=${topic}, messages=${messages.length}, batch-id=${batchId}`
+    );
 
-      const producerRecord: ProducerRecord = {
-        topic,
-        messages: kafkaMessages,
-      };
-
-      const metadata = await this.producer!.send(producerRecord);
-
-      logger.info(
-        `Batch sent successfully - topic: ${topic}, ` +
-        `messages: ${messages.length}, ` +
-        `batch-id: ${batchId}`
-      );
-
-      return metadata;
-    } catch (error) {
-      logger.error(`Failed to produce batch to topic ${topic}:`, error);
-      throw error;
-    }
+    return metadata;
   }
 
-  /**
-   * Produce messages using transactions (exactly-once semantics)
-   */
+  /* -------------------------------------------------------------------------- */
+  /*                             Transactional send                              */
+  /* -------------------------------------------------------------------------- */
+
   async produceMessagesTransactional(
     topic: string,
-    messages: any[],
-    keyExtractor?: (message: any) => string
+    messages: unknown[],
+    keyExtractor?: (message: any) => unknown
   ): Promise<RecordMetadata[]> {
-    if (!this.isConnected) {
-      await this.connect();
-    }
+    if (!this.isConnected) await this.connect();
 
     const transaction = await this.producer!.transaction();
 
     try {
-      logger.debug(`Starting transaction for topic: ${topic}`);
-
-      const kafkaMessages = messages.map((message, index) => ({
-        key: keyExtractor ? keyExtractor(message) : String(index),
-        value: JSON.stringify(message),
-      }));
-
       const metadata = await transaction.send({
         topic,
-        messages: kafkaMessages,
+        messages: messages.map((message, index) => ({
+          key: this.normalizeKey(
+            keyExtractor ? keyExtractor(message) : index
+          ),
+          value: JSON.stringify(message),
+        })),
       });
 
       await transaction.commit();
-      logger.info(`Transaction committed successfully for topic: ${topic}, messages: ${messages.length}`);
-
+      logger.info(`Transaction committed - topic=${topic}`);
       return metadata;
     } catch (error) {
-      logger.error(`Transaction failed for topic ${topic}:`, error);
       await transaction.abort();
+      logger.error('Transaction aborted', error);
       throw error;
     }
   }
 
-  /**
-   * Send messages to multiple topics atomically
-   */
+  /* -------------------------------------------------------------------------- */
+  /*                         Multi-topic transactional send                      */
+  /* -------------------------------------------------------------------------- */
+
   async produceToMultipleTopics(
-    topicMessages: Array<{ topic: string; messages: any[]; keyExtractor?: (message: any) => string }>
+    topicMessages: Array<{
+      topic: string;
+      messages: unknown[];
+      keyExtractor?: (message: any) => unknown;
+    }>
   ): Promise<void> {
-    if (!this.isConnected) {
-      await this.connect();
-    }
+    if (!this.isConnected) await this.connect();
 
     const transaction = await this.producer!.transaction();
 
     try {
-      logger.debug(`Starting multi-topic transaction for ${topicMessages.length} topics`);
-
       for (const { topic, messages, keyExtractor } of topicMessages) {
-        const kafkaMessages = messages.map((message, index) => ({
-          key: keyExtractor ? keyExtractor(message) : String(index),
-          value: JSON.stringify(message),
-        }));
-
         await transaction.send({
           topic,
-          messages: kafkaMessages,
+          messages: messages.map((message, index) => ({
+            key: this.normalizeKey(
+              keyExtractor ? keyExtractor(message) : index
+            ),
+            value: JSON.stringify(message),
+          })),
         });
       }
 
       await transaction.commit();
-      logger.info('Multi-topic transaction committed successfully');
+      logger.info('Multi-topic transaction committed');
     } catch (error) {
-      logger.error('Multi-topic transaction failed:', error);
       await transaction.abort();
+      logger.error('Multi-topic transaction aborted', error);
       throw error;
     }
   }
 
-  /**
-   * Disconnect producer
-   */
+  /* -------------------------------------------------------------------------- */
+  /*                                  Lifecycle                                  */
+  /* -------------------------------------------------------------------------- */
+
   async disconnect(): Promise<void> {
-    if (!this.isConnected) {
-      return;
-    }
-
-    try {
-      logger.info('Disconnecting Kafka producer...');
-      await this.producer!.disconnect();
-      this.isConnected = false;
-      logger.info('Kafka producer disconnected successfully');
-    } catch (error) {
-      logger.error('Error disconnecting producer:', error);
-      throw error;
-    }
+    if (!this.isConnected) return;
+    await this.producer!.disconnect();
+    this.isConnected = false;
+    logger.info('Kafka producer disconnected');
   }
 
-  /**
-   * Check if producer is connected
-   */
   isProducerConnected(): boolean {
     return this.isConnected;
   }
 }
 
-// Singleton instance
+/* -------------------------------------------------------------------------- */
+/*                                 Singleton                                  */
+/* -------------------------------------------------------------------------- */
+
 let producerInstance: KafkaProducerService | null = null;
 
 export const getKafkaProducerService = (): KafkaProducerService => {

@@ -58,7 +58,7 @@ class KafkaController {
       // Produce messages in batch
       const keyExtractor = produceRequest.key
         ? () => produceRequest.key!
-        : (msg: any) => msg.serial || msg.id || uuidv4();
+        : (msg: any) => String(msg.serial ?? msg.id ?? uuidv4());
 
       await this.producerService.produceMessagesBatch(
         produceRequest.topic,

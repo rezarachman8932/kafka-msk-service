@@ -1,0 +1,45 @@
+curl -X POST http://43.218.133.110:3000/api/kafka/produce \
+  -H "Content-Type: application/json" \
+  -d '{
+    "topic": "kc-msk-topic-01",
+    "requestId": "ID-0001",
+    "messages": [
+        {
+            "serial": "012626-041",
+            "recipientName": "Recipient 012626041",
+            "recipientEmail": "recipient.012626041@credential.id",
+            "recipientPhone": "",
+            "recipientNRIC": "",
+            "recipientStudentId": ""
+        },
+        {
+            "serial": "012626-042",
+            "recipientName": "Recipient 012626042",
+            "recipientEmail": "recipient.012626042@credential.id",
+            "recipientPhone": "",
+            "recipientNRIC": "",
+            "recipientStudentId": ""
+        },
+        {
+            "serial": "012626-043",
+            "recipientName": "Recipient 012626043",
+            "recipientEmail": "recipient.012626043@credential.id",
+            "recipientPhone": "",
+            "recipientNRIC": "",
+            "recipientStudentId": ""
+        },
+        {
+            "serial": "012626-044",
+            "recipientName": "Recipient 012626044",
+            "recipientEmail": "recipient.012626044@credential.id",
+            "recipientPhone": "",
+            "recipientNRIC": "",
+            "recipientStudentId": ""
+        }
+    ],
+    "metadata": {
+        "certificateUuid": "a66d9675-9424-464d-ba6c-9c9c5ca3b754",
+        "certificateId": 71,
+        "issuerId": 30
+    }
+  }'
