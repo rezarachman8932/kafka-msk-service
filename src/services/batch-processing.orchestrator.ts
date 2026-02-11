@@ -23,8 +23,6 @@ class BatchProcessingOrchestrator {
   private externalApiClient = getExternalApiClient();
   private websocketServer = getWebSocketServer();
   private topicManagement = getTopicManagementService();
-  private batchCounter = 0;
-  private batchNumberError = 0;
 
   /**
    * Start batch processing for a topic
@@ -180,11 +178,6 @@ class BatchProcessingOrchestrator {
       );
     } catch (error: any) {
       logger.error(`Error processing batch ${batchNumber}:`, error);
-
-      if (batchNumber != this.batchNumberError) {
-        this.batchCounter+= 50;
-        this.batchNumberError = batchNumber;
-      }
       
       // Send error via WebSocket
       this.websocketServer.sendBatchError(
@@ -214,9 +207,14 @@ class BatchProcessingOrchestrator {
     const consumerState = consumer.getConsumerState(requestId);
     if (!consumerState) return;
 
+    logger.debug(
+      `checkAndFinalize - requestId: ${requestId}, ` +
+      `processedBatches: ${consumerState.processedBatches}, ` +
+      `totalBatches: ${consumerState.totalBatches}`
+    );
+
     // If consumer has stopped and all batches are processed
-    // if (consumerState.processedBatches >= consumerState.totalBatches && consumerState.totalBatches > 0) {
-    if (this.batchCounter + consumerState.processedBatches == consumerState.totalBatches) {
+    if (consumerState.processedBatches >= consumerState.totalBatches && consumerState.totalBatches > 0) {
       logger.info(
         `All batches completed - requestId: ${requestId}, ` +
         `processedBatches: ${consumerState.processedBatches}, ` +
