@@ -133,7 +133,7 @@ class KafkaConsumerService extends EventEmitter {
   /**
    * Subscribe to a topic
    */
-  async subscribe(topic: string, fromBeginning: boolean = false): Promise<void> {
+  async subscribe(topic: string, fromBeginning: boolean = true): Promise<void> {
     if (!this.isConnected) {
       await this.connect();
     }
@@ -390,12 +390,15 @@ class KafkaConsumerService extends EventEmitter {
     } catch (error) {
       logger.error(`Error processing batch ${batchNumber}:`, error);
 
+      state.processedBatches++;
+      state.processedMessages += batch.length;
+
       this.emit('batch-error', {
         requestId: state.requestId,
         batchNumber,
         error,
       });
-      
+
       throw error;
     }
   }
