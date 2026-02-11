@@ -4019,7 +4019,7 @@ curl -X POST http://43.218.133.110:3000/api/kafka/consume \
   -d '{
     "topic": "kc-msk-topic-01",
     "requestId": "ID-0001",
-    "batchSize": 5,
+    "batchSize": 50,
     "validationEndpoint": "https://api.example.com/api/recipient-batch/validate-batch",
     "statusUpdateEndpoint": "https://api.example.com/api/recipient-batch/update-status",
     "metadata": {

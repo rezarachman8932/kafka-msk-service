@@ -389,11 +389,13 @@ class KafkaConsumerService extends EventEmitter {
       );
     } catch (error) {
       logger.error(`Error processing batch ${batchNumber}:`, error);
+
       this.emit('batch-error', {
         requestId: state.requestId,
         batchNumber,
         error,
       });
+      
       throw error;
     }
   }
