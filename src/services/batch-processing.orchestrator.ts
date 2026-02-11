@@ -70,7 +70,7 @@ class BatchProcessingOrchestrator {
     try {
       // Connect and subscribe
       await consumer.connect();
-      await consumer.subscribe(topic);
+      await consumer.subscribe(topic, true);
 
       jobState.status = 'running';
 
@@ -186,7 +186,8 @@ class BatchProcessingOrchestrator {
         error.message || 'Unknown error'
       );
 
-      throw error;
+      // Check if all batches are done
+      await this.checkAndFinalize(requestId, jobState, statusUpdateEndpoint);
     }
   }
 
@@ -207,10 +208,12 @@ class BatchProcessingOrchestrator {
     if (!consumerState) return;
 
     // If consumer has stopped and all batches are processed
-    if (
-      !consumer.isActivelyConsuming() &&
-      consumerState.processedBatches === consumerState.totalBatches
-    ) {
+    if (consumerState.processedBatches >= consumerState.totalBatches && consumerState.totalBatches > 0) {
+      logger.info(
+        `All batches completed - requestId: ${requestId}, ` +
+        `processedBatches: ${consumerState.processedBatches}, ` +
+        `totalBatches: ${consumerState.totalBatches}`
+      );
       await this.finalizeProcessing(requestId, statusUpdateEndpoint);
     }
   }
@@ -224,6 +227,12 @@ class BatchProcessingOrchestrator {
   ): Promise<void> {
     const jobState = this.activeJobs.get(requestId);
     if (!jobState) return;
+
+    // Guard against double finalization
+    if (jobState.status === 'completed' || jobState.status === 'failed') {
+      logger.debug(`Job already finalized with status: ${jobState.status}, skipping`);
+      return;
+    }
 
     try {
       logger.info(`Finalizing processing for requestId: ${requestId}`);
