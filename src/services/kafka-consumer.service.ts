@@ -399,7 +399,7 @@ class KafkaConsumerService extends EventEmitter {
         error,
       });
 
-      throw error;
+      // throw error;
     }
   }
 
