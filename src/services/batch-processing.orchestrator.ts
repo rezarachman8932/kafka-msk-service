@@ -202,7 +202,7 @@ class BatchProcessingOrchestrator {
    */
   private async checkAndFinalize(
     requestId: string,
-    _jobState: ConsumerState,
+    jobState: ConsumerState,
     statusUpdateEndpoint: string
   ): Promise<void> {
     // This is a simplified check. In production, you might want to track
@@ -215,15 +215,15 @@ class BatchProcessingOrchestrator {
 
     logger.debug(
       `checkAndFinalize - requestId: ${requestId}, ` +
-      `processedBatches: ${consumerState.processedBatches}, ` +
+      `processedBatches: ${jobState.processedBatches}, ` +
       `totalBatches: ${consumerState.totalBatches}`
     );
 
     // If consumer has stopped and all batches are processed
-    if (consumerState.processedBatches >= consumerState.totalBatches && consumerState.totalBatches > 0) {
+    if (jobState.processedBatches >= consumerState.totalBatches && consumerState.totalBatches > 0) {
       logger.info(
         `All batches completed - requestId: ${requestId}, ` +
-        `processedBatches: ${consumerState.processedBatches}, ` +
+        `processedBatches: ${jobState.processedBatches}, ` +
         `totalBatches: ${consumerState.totalBatches}`
       );
       await this.finalizeProcessing(requestId, statusUpdateEndpoint);
