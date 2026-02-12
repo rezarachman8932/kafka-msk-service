@@ -150,6 +150,8 @@ class BatchProcessingOrchestrator {
       // Update job state
       jobState.validCount += validationResponse.validCount;
       jobState.invalidCount += validationResponse.invalidCount;
+      jobState.processedBatches++;
+      jobState.processedMessages += batch.length;
 
       // Send result via WebSocket
       this.websocketServer.sendBatchValidated(
@@ -178,6 +180,10 @@ class BatchProcessingOrchestrator {
       );
     } catch (error: any) {
       logger.error(`Error processing batch ${batchNumber}:`, error);
+
+      // Increment counters even on failure
+      jobState.processedBatches++;
+      jobState.processedMessages += batch.length;
       
       // Send error via WebSocket
       this.websocketServer.sendBatchError(
