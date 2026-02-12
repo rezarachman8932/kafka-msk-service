@@ -375,6 +375,9 @@ class KafkaConsumerService extends EventEmitter {
 
       await batchHandler(batch, batchNumber);
 
+      state.processedBatches++;
+      state.processedMessages += batch.length;
+
       this.emit('batch-processed', {
         requestId: state.requestId,
         batchNumber,
@@ -386,6 +389,9 @@ class KafkaConsumerService extends EventEmitter {
       );
     } catch (error) {
       logger.error(`Error processing batch ${batchNumber}:`, error);
+
+      state.processedBatches++;
+      state.processedMessages += batch.length;
 
       this.emit('batch-error', {
         requestId: state.requestId,
