@@ -278,6 +278,7 @@ class KafkaConsumerService extends EventEmitter {
           const batch = this.messageBuffer.splice(0, batchSize);
           batchNumber++;
           state.totalBatches = batchNumber;
+          const currentBatchNumber = batchNumber;
 
           // Wait if we have too many concurrent batches
           while (processingBatches >= maxConcurrent) {
@@ -289,7 +290,7 @@ class KafkaConsumerService extends EventEmitter {
           // Process batch asynchronously
           this.processBatchAsync(
             batch,
-            batchNumber,
+            currentBatchNumber,
             batchHandler,
             state
           ).finally(() => {
@@ -322,11 +323,12 @@ class KafkaConsumerService extends EventEmitter {
                 const batch = this.messageBuffer.splice(0, this.messageBuffer.length);
                 batchNumber++;
                 state.totalBatches = batchNumber;
+                const currentBatchNumber = batchNumber;
 
                 processingBatches++;
                 await this.processBatchAsync(
                   batch,
-                  batchNumber,
+                  currentBatchNumber,
                   batchHandler,
                   state
                 ).finally(() => {

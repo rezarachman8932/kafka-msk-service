@@ -1,4 +1,4 @@
-curl -X POST http://43.218.133.110:8080/api/kafka/produce \
+curl -X POST http://43.218.133.110:3000/api/kafka/produce \
   -H "Content-Type: application/json" \
   -d '{
     "topic": "kc-msk-topic-01",
@@ -4014,7 +4014,7 @@ curl -X POST http://43.218.133.110:8080/api/kafka/produce \
 
 ###
 
-curl -X POST http://43.218.133.110:8080/api/kafka/consume \
+curl -X POST http://43.218.133.110:3000/api/kafka/consume \
   -H "Content-Type: application/json" \
   -d '{
     "topic": "kc-msk-topic-01",
