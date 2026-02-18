@@ -1,0 +1,180 @@
+name: Deploy to AWS EC2 via ECR
+
+on:
+  push:
+    branches:
+      - main
+
+env:
+  AWS_REGION: ap-southeast-3
+  EC2_INSTANCE_ID: i-05b708685e3ba538e
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to Amazon ECR
+      id: login-ecr
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Build Docker image
+      run: |
+        docker build -t kafka-service .
+
+    - name: Check and create ECR repository if needed
+      env:
+        ECR_REPOSITORY: kafka-service-main-repo
+      run: |
+        if ! aws ecr describe-repositories --repository-names $ECR_REPOSITORY --region ${{ env.AWS_REGION }} >/dev/null 2>&1; then
+          echo "ECR repository $ECR_REPOSITORY does not exist. Creating..."
+          aws ecr create-repository --repository-name $ECR_REPOSITORY --region ${{ env.AWS_REGION }}
+        else
+          echo "ECR repository $ECR_REPOSITORY already exists."
+        fi
+
+    - name: Tag and push image to ECR
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        ECR_REPOSITORY: kafka-service-main-repo
+        IMAGE_TAG: ${{ github.sha }}
+      run: |
+        docker tag kafka-service:latest $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+        docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+        echo "ECR_REGISTRY=$ECR_REGISTRY" >> $GITHUB_ENV
+        echo "ECR_REPOSITORY=$ECR_REPOSITORY" >> $GITHUB_ENV
+        echo "IMAGE_TAG=$IMAGE_TAG" >> $GITHUB_ENV
+
+    - name: Get EC2 instance public IP
+      id: ec2-ip
+      run: |
+        INSTANCE_IP=$(aws ec2 describe-instances --instance-ids ${{ env.EC2_INSTANCE_ID }} --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+        echo "INSTANCE_IP=$INSTANCE_IP" >> $GITHUB_ENV
+
+    - name: Deploy to EC2 via SSH
+      uses: appleboy/ssh-action@v1.0.3
+      env:
+        KAFKA_BROKERS: ${{ secrets.KAFKA_BROKERS }}
+        AWS_REGION: ${{ secrets.AWS_REGION }}
+        EXTERNAL_API_BASE_URL: ${{ secrets.EXTERNAL_API_BASE_URL }}
+        LOG_LEVEL: info
+        ECR_REGISTRY: ${{ env.ECR_REGISTRY }}
+        ECR_REPOSITORY: ${{ env.ECR_REPOSITORY }}
+        IMAGE_TAG: ${{ env.IMAGE_TAG }}
+        INSTANCE_IP: ${{ env.INSTANCE_IP }}
+        KAFKA_ENV: aws
+        KAFKA_CLIENT_ID: kafka-msk-service
+        KAFKA_AUTH_MODE: iam
+        BATCH_SIZE: 50
+        BATCH_TIMEOUT_MS: 5000
+        MAX_CONCURRENT_BATCHES: 5
+        REDIS_HOST: localhost
+        REDIS_PORT: 6379
+        ENABLE_METRICS: true
+        METRICS_PORT: 9090
+      with:
+        host: ${{ env.INSTANCE_IP }}
+        username: ${{ secrets.EC2_SSH_USER }}
+        key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+        script: |
+          # Check and install Docker if not present
+          if ! command -v docker &> /dev/null; then
+            echo "Docker not found. Installing Docker..."
+            sudo yum update -y
+            sudo yum install -y docker
+            sudo systemctl start docker
+            sudo systemctl enable docker
+            sudo usermod -aG docker $USER
+          else
+            echo "Docker is already installed."
+          fi
+
+          # Check and install docker-compose if not present
+          if ! command -v docker-compose &> /dev/null; then
+            echo "docker-compose not found. Installing docker-compose..."
+            sudo curl -L "https://github.com/docker/compose/releases/download/v2.20.2/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
+            sudo chmod +x /usr/local/bin/docker-compose
+          else
+            echo "docker-compose is already installed."
+          fi
+
+          # Create deployment folder and navigate to it
+          mkdir -p deployment
+          cd deployment
+
+          # Create docker-compose.yml content
+          cat <<DOCKER_COMPOSE_EOF > docker-compose.yml
+          version: '3.8'
+
+          services:
+            # Kafka MSK Service
+            kafka-msk-service:
+              image: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+              container_name: kafka-msk-service
+              ports:
+                - "8080:8080"
+              environment:
+                - NODE_ENV=production
+                - KAFKA_BROKERS=$KAFKA_BROKERS
+                - AWS_REGION=$AWS_REGION
+                - EXTERNAL_API_BASE_URL=$EXTERNAL_API_BASE_URL
+                - REDIS_HOST=redis
+                - LOG_LEVEL=$LOG_LEVEL
+                - KAFKA_ENV=aws
+                - KAFKA_CLIENT_ID=kafka-msk-service
+                - KAFKA_AUTH_MODE=iam
+                - BATCH_SIZE=50
+                - BATCH_TIMEOUT_MS=5000
+                - MAX_CONCURRENT_BATCHES=5
+                - REDIS_PORT=6379
+                - ENABLE_METRICS=true
+                - METRICS_PORT=9090
+              depends_on:
+                - redis
+              volumes:
+                - ./logs:/app/logs
+              restart: unless-stopped
+              networks:
+                - kafka-network
+
+            # Redis (for Bull queue)
+            redis:
+              image: redis:7-alpine
+              container_name: kafka-redis
+              ports:
+                - "6379:6379"
+              volumes:
+                - redis-data:/data
+              restart: unless-stopped
+              networks:
+                - kafka-network
+
+          networks:
+            kafka-network:
+              driver: bridge
+
+          volumes:
+            redis-data:
+          DOCKER_COMPOSE_EOF
+
+          # Login to ECR
+          aws ecr get-login-password --region ap-southeast-3 | docker login --username AWS --password-stdin $ECR_REGISTRY
+
+          # Stop and remove existing containers
+          docker-compose down || true
+
+          # Pull the latest images
+          docker-compose pull
+
+          # Start the services
+          docker-compose up -d
