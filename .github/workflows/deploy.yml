@@ -119,7 +119,7 @@ jobs:
           services:
             # Kafka MSK Service
             kafka-msk-service:
-              image: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+              image: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
               container_name: kafka-msk-service
               ports:
                 - "8080:8080"
