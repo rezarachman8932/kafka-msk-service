@@ -125,11 +125,11 @@ jobs:
                 - "8080:8080"
               environment:
                 - NODE_ENV=production
-                - KAFKA_BROKERS=$KAFKA_BROKERS
-                - AWS_REGION=$AWS_REGION
-                - EXTERNAL_API_BASE_URL=$EXTERNAL_API_BASE_URL
+                - KAFKA_BROKERS=${{ env.KAFKA_BROKERS }}
+                - AWS_REGION=${{ env.AWS_REGION }}
+                - EXTERNAL_API_BASE_URL=${{ env.EXTERNAL_API_BASE_URL }}
                 - REDIS_HOST=redis
-                - LOG_LEVEL=$LOG_LEVEL
+                - LOG_LEVEL=${{ env.LOG_LEVEL }}
                 - KAFKA_ENV=aws
                 - KAFKA_CLIENT_ID=kafka-msk-service
                 - KAFKA_AUTH_MODE=iam
