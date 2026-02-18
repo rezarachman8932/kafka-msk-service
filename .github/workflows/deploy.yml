@@ -66,7 +66,9 @@ jobs:
       env:
         KAFKA_BROKERS: ${{ secrets.KAFKA_BROKERS }}
         AWS_REGION: ${{ secrets.AWS_REGION }}
-        EXTERNAL_API_BASE_URL: ${{ secrets.EXTERNAL_API_BASE_URL }}
+        EXTERNAL_API_BASE_URL: ${{ env.EXTERNAL_API_BASE_URL }}
+        VALIDATION_ENDPOINT: /api/recipient-batch/validate-batch
+        STATUS_UPDATE_ENDPOINT: /api/recipient-batch/update-status
         LOG_LEVEL: info
         ECR_REGISTRY: ${{ env.ECR_REGISTRY }}
         ECR_REPOSITORY: ${{ env.ECR_REPOSITORY }}
@@ -139,6 +141,8 @@ jobs:
                 - REDIS_PORT=6379
                 - ENABLE_METRICS=true
                 - METRICS_PORT=9090
+                - VALIDATION_ENDPOINT=${{ env.VALIDATION_ENDPOINT }}
+                - STATUS_UPDATE_ENDPOINT=${{ env.STATUS_UPDATE_ENDPOINT }}
               depends_on:
                 - redis
               volumes:
